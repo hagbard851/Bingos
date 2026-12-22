@@ -179,7 +179,7 @@ let season=seasonOf(today()),personFilter='',statusFilter='';
 const nice=s=>{const m=/^(\d{4})-(\d\d)-(\d\d)$/.exec(s);return m?new Date(+m[1],m[2]-1,+m[3]).toLocaleDateString('en-CA',{weekday:'short',year:'numeric',month:'short',day:'numeric'}):String(s??'')};
 const el=(t,txt,cls)=>{const e=document.createElement(t);if(txt!=null)e.textContent=txt;if(cls)e.className=cls;return e};
 const note=t=>{$('note').textContent=t||'';$('note').hidden=!t};
-const toast=(t,undo)=>{clearTimeout(toastTimer);$('t-text').textContent=t;$('t-undo').hidden=!undo;$('t-undo').onclick=undo||null;$('toast').hidden=false;toastTimer=setTimeout(()=>$('toast').hidden=true,undo?9000:4000)};
+const toast=(t,undo)=>{clearTimeout(toastTimer);$('t-text').textContent=t;$('t-undo').hidden=!undo;$('t-undo').onclick=undo||null;$('toast').hidden=false;toastTimer=setTimeout(()=>$('toast').hidden=true,undo?20000:4000)};
 
 const mode=()=>{$('mode').hidden=!editing;document.querySelectorAll('.remove').forEach(b=>b.hidden=!editing)};
 const show=()=>{const h=location.hash.slice(1),v=views.includes(h)?h:'home';
@@ -234,7 +234,19 @@ const render=()=>{
 $('season').onchange=e=>{season=+e.target.value;render()};$('person-filter').onchange=e=>{personFilter=e.target.value;render()};$('status-filter').onchange=e=>{statusFilter=e.target.value;render()};
 const fail=e=>{console.error(e?.code,e?.message);
   toast('Not saved. Check your connection and try again.')};
-const remove=async r=>{if(!canWrite)return false;try{await db.doc('shifts/'+r.id).delete();toast('Shift removed',async()=>{try{await db.doc('shifts/'+r.id).set({...r.data});toast('Shift restored')}catch(e){fail(e)}});return true}catch(e){fail(e)}};
+const removing=new Set();
+const remove=async r=>{
+  if(!canWrite||removing.has(r.id))return false;
+  const d=r.data;
+  const description=[d.type==='bingo'?'Bingo':'Swim meet',d.person||'Unassigned',nice(d.date),d.type==='bingo'?d.place:d.meet||d.position].filter(Boolean).join(' · ');
+  if(!confirm('Remove this shift from the shared Google Sheet?\n\n'+description+'\n\nBoth devices will see this change.'))return false;
+  removing.add(r.id);
+  try{
+    await db.doc('shifts/'+r.id).delete();
+    toast('Shift removed. Undo to restore it.',async()=>{try{await db.doc('shifts/'+r.id).set({...r.data});toast('Shift restored')}catch(e){fail(e)}});
+    return true;
+  }catch(e){fail(e);return false}finally{removing.delete(r.id)}
+};
 const save=async(type,data)=>{
   if(busy||!canWrite)return;
   const pr=type[0];data.status=$(pr+'-status').value;data.notes=$(pr+'-notes').value.trim();
