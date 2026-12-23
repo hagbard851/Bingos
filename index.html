@@ -96,6 +96,25 @@ td.a{white-space:nowrap;padding-inline:4px}td button{background:none;border:0;te
 #dashboard{grid-column:1/-1;padding:15px;border:1px solid var(--line);border-radius:16px;background:var(--field)}
 #dashboard .top,.filterbar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 #dashboard h2{font-size:14px;margin:0;color:var(--soft)}
+#dashboard .top select{font-size:14px;min-width:132px}
+#home #edit-goals,#home #goal-cancel{color:var(--ink);background:var(--field);border:1px solid var(--line);font-size:14px;font-weight:600;padding:9px 12px;min-height:42px}
+#home #goal-save{color:white;background:#14202a;font-size:15px;padding:9px 12px;min-height:44px}
+#goal-form{margin:0 0 14px;padding:12px;border:1px solid var(--line);border-radius:12px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#goal-form[hidden]{display:none}
+#goal-form label{font-size:13px;font-weight:600}
+#goal-form input{padding:8px;min-height:44px}
+#goal-form .goal-actions{display:flex;gap:8px;grid-column:1/-1}
+#goal-form .goal-actions button{flex:1}
+#goal-message{font-size:12px;color:var(--soft);margin:8px 0}
+#goal-message:empty{display:none}
+.goal-progress{width:100%;height:8px;margin:8px 0 0;display:block;accent-color:var(--red);border:0;border-radius:10px;overflow:hidden}
+.metric.s .goal-progress{accent-color:var(--pool)}
+.goal-progress[hidden]{display:none}
+.goal-progress::-webkit-progress-bar{background:light-dark(#dce1e5,#364651);border-radius:10px}
+.metric.b .goal-progress::-webkit-progress-value{background:var(--red);border-radius:10px}
+.metric.s .goal-progress::-webkit-progress-value{background:var(--pool);border-radius:10px}
+.metric strong.progress-count{font-size:clamp(23px,5vw,29px);white-space:nowrap}
+
 select,textarea{font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--soft);border-radius:8px;padding:10px}
 textarea{width:100%;min-height:70px;resize:vertical}
 .metrics{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:14px 0}
@@ -114,8 +133,14 @@ textarea{width:100%;min-height:70px;resize:vertical}
 <h1>Family volunteer tracker</h1>
 <p id="connection" role="status">Connecting to shared sheet…</p>
 <section id="dashboard">
-<div class="top"><h2>Season overview</h2><select id="season" aria-label="Swimming season"></select></div>
-<div class="metrics"><div class="metric b"><strong id="dash-b">—</strong>Bingos completed</div><div class="metric s"><strong id="dash-s">—</strong>Swim shifts completed</div><div class="metric"><strong id="dash-up">—</strong>Scheduled shifts</div><div class="metric"><strong id="dash-pts">—</strong>Swim points</div></div>
+<div class="top"><h2>Season overview</h2><select id="season" aria-label="Swimming season"></select><button id="edit-goals" type="button" disabled>Set goals</button></div>
+<p id="goal-message" role="status">Connecting to shared goals…</p>
+<form id="goal-form" hidden>
+<div><label for="goal-bingo">Bingo target</label><input id="goal-bingo" type="number" inputmode="numeric" min="1" max="100000" step="1" placeholder="Not set"></div>
+<div><label for="goal-swim">Swim shift target</label><input id="goal-swim" type="number" inputmode="numeric" min="1" max="100000" step="1" placeholder="Not set"></div>
+<div class="goal-actions"><button id="goal-save" type="submit">Save goals</button><button id="goal-cancel" type="button">Cancel</button></div>
+</form>
+<div class="metrics"><div class="metric b"><strong id="dash-b" class="progress-count">—</strong>Bingos completed<progress id="goal-bar-b" class="goal-progress" aria-label="Bingo target progress" max="100" value="0" hidden></progress></div><div class="metric s"><strong id="dash-s" class="progress-count">—</strong>Swim shifts completed<progress id="goal-bar-s" class="goal-progress" aria-label="Swim shift target progress" max="100" value="0" hidden></progress></div><div class="metric"><strong id="dash-up">—</strong>Scheduled shifts</div><div class="metric"><strong id="dash-pts">—</strong>Swim points</div></div>
 <ul id="person-summary"></ul><h2>Next scheduled shifts</h2><ul id="upcoming-list"></ul>
 </section>
 <button id="install" hidden>Install this app</button>
@@ -175,7 +200,30 @@ const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+
 const status=d=>d.status|| (d.date>today()?'Scheduled':'Completed');
 const counted=d=>status(d)==='Completed'&&d.date<=today();
 const seasonOf=d=>Number(d.slice(0,4))-(Number(d.slice(5,7))<9?1:0);
-let season=seasonOf(today()),personFilter='',statusFilter='';
+const recall=k=>{try{return localStorage.getItem(k)||''}catch{return''}},keep=(k,v)=>{try{localStorage.setItem(k,v)}catch{}};
+const selectedSeason=Number(recall('bingos-season-default'));
+let season=Number.isInteger(selectedSeason)&&selectedSeason>=1900&&selectedSeason<=9995?selectedSeason:seasonOf(today()),personFilter='',statusFilter='';
+const fiveSeasons=(current,selected)=>{
+  let first=current-2;
+  if(selected<first)first=selected;
+  if(selected>first+4)first=selected-4;
+  return Array.from({length:5},(_,i)=>first+4-i);
+};
+const goalValue=x=>Number.isInteger(x)&&x>=1&&x<=100000?x:null;
+const cleanGoals=list=>{
+  const out={};
+  if(Array.isArray(list))for(const g of list){
+    if(g&&Number.isInteger(g.season)&&g.season>=1900&&g.season<=9995)out[g.season]={bingo:goalValue(g.bingo),swim:goalValue(g.swim)};
+  }
+  return out;
+};
+let goals={},goalStatus='pending',goalSeq=0,goalsSaving=false,editingGoalSeason=null;
+try{goals=cleanGoals(JSON.parse(recall('bingos-goals-cache')||'[]'))}catch{}
+const selectedGoals=()=>goals[season]||{bingo:null,swim:null};
+const closeGoalForm=()=>{editingGoalSeason=null;$('goal-form').hidden=true};
+const syncGoals=list=>{goals=cleanGoals(list);keep('bingos-goals-cache',JSON.stringify(list));goalStatus='ready'};
+const metricProgress=(count,target,isLoaded)=>({text:!isLoaded?'—':target?count+'/'+target:count,visible:isLoaded&&!!target,value:target?Math.min(count,target):0,max:target||100});
+
 const nice=s=>{const m=/^(\d{4})-(\d\d)-(\d\d)$/.exec(s);return m?new Date(+m[1],m[2]-1,+m[3]).toLocaleDateString('en-CA',{weekday:'short',year:'numeric',month:'short',day:'numeric'}):String(s??'')};
 const el=(t,txt,cls)=>{const e=document.createElement(t);if(txt!=null)e.textContent=txt;if(cls)e.className=cls;return e};
 const note=t=>{$('note').textContent=t||'';$('note').hidden=!t};
@@ -200,12 +248,21 @@ const titles=type=>{$('h-'+type).textContent=(editing?'Edit this ':'Add a ')+(ty
 
 const list=(id,vals)=>$(id).replaceChildren(...[...new Set(vals.filter(Boolean))].map(v=>{const o=el('option');o.value=v;return o}));
 const render=()=>{
-  const years=[...new Set([seasonOf(today()),season,...rows.filter(r=>/^\d{4}-\d{2}/.test(r.data.date||'')).map(r=>seasonOf(r.data.date))])].sort((a,b)=>b-a);
-  $('season').replaceChildren(...years.map(y=>{const o=el('option',y+'–'+(y+1));o.value=y;return o}));$('season').value=season;
+  const years=fiveSeasons(seasonOf(today()),season);
+  $('season').replaceChildren(...years.map(y=>{const o=el('option',y+'–'+(y+1)+(y===seasonOf(today())?' · Current':''));o.value=y;return o}));$('season').value=season;
   const scope=rows.map(r=>r.data).filter(d=>d.date&&seasonOf(d.date)===season),done=scope.filter(counted),up=scope.filter(d=>status(d)==='Scheduled'||(status(d)==='Completed'&&d.date>today()));
   const sumOf=l=>+l.filter(d=>d.type==='swim').reduce((a,d)=>a+(+d.points||0),0).toFixed(2);
   const n=t=>done.filter(d=>d.type===t).length;
-  for(const [id,v] of [['dash-b',n('bingo')],['dash-s',n('swim')],['dash-up',up.length],['dash-pts',sumOf(done)]])$(id).textContent=loaded?v:'—';
+  const targets=selectedGoals();
+  for(const [type,id,bar] of [['bingo','dash-b','goal-bar-b'],['swim','dash-s','goal-bar-s']]){
+    const v=metricProgress(n(type),targets[type],loaded);
+    $(id).textContent=v.text;$(bar).hidden=!v.visible;$(bar).max=v.max;$(bar).value=v.value;
+  }
+  for(const [id,v] of [['dash-up',up.length],['dash-pts',sumOf(done)]])$(id).textContent=loaded?v:'—';
+  $('edit-goals').textContent=targets.bingo||targets.swim?'Edit goals':'Set goals';
+  $('edit-goals').disabled=goalStatus!=='ready'||!canWrite||goalsSaving;
+  $('goal-save').disabled=goalStatus!=='ready'||!canWrite||goalsSaving;
+  $('goal-message').textContent=goalStatus==='missing'?'Shared goals require the updated Google Apps Script backend.':goalStatus==='offline'?'Goal settings offline · showing last synced targets.':goalStatus==='pending'?'Connecting to shared goals…':'';
   const people=[...new Set(scope.map(d=>d.person||'Unassigned'))];
   $('person-summary').replaceChildren(...people.map(p=>{const a=done.filter(d=>(d.person||'Unassigned')===p),li=el('li');li.append(el('span',p),el('b',a.filter(d=>d.type==='bingo').length+' bingo · '+a.filter(d=>d.type==='swim').length+' swim'));return li}));
   const upcoming=up.sort((a,b)=>a.date.localeCompare(b.date)).slice(0,4);
@@ -231,7 +288,28 @@ const render=()=>{
   const col=k=>rows.map(r=>r.data[k]);
   list('l-who',col('person'));list('l-place',col('place'));list('l-meet',col('meet'));list('l-pos',[...col('position'),...POS]);
 };
-$('season').onchange=e=>{season=+e.target.value;render()};$('person-filter').onchange=e=>{personFilter=e.target.value;render()};$('status-filter').onchange=e=>{statusFilter=e.target.value;render()};
+$('season').onchange=e=>{season=+e.target.value;keep('bingos-season-default',String(season));closeGoalForm();render()};
+$('edit-goals').onclick=()=>{
+  if(goalStatus!=='ready'||!canWrite||goalsSaving)return;
+  if(!$('goal-form').hidden){closeGoalForm();return}
+  editingGoalSeason=season;const g=selectedGoals();
+  $('goal-bingo').value=g.bingo??'';$('goal-swim').value=g.swim??'';
+  $('goal-form').hidden=false;$('goal-bingo').focus();
+};
+$('goal-cancel').onclick=closeGoalForm;
+$('goal-form').onsubmit=async e=>{
+  e.preventDefault();if(goalStatus!=='ready'||!canWrite||goalsSaving||editingGoalSeason===null)return;
+  const read=id=>$(id).value===''?null:Number($(id).value);
+  const data={season:editingGoalSeason,bingo:read('goal-bingo'),swim:read('goal-swim')};
+  if([data.bingo,data.swim].some(v=>v!==null&&goalValue(v)===null)){toast('Enter a positive whole number, or leave the target blank.');return}
+  goalsSaving=true;goalSeq++;render();
+  try{
+    syncGoals(await db.saveGoals(data));
+    if(editingGoalSeason===data.season)closeGoalForm();
+    toast('Season goals saved to the shared sheet');
+  }catch(e){console.error(e?.message);toast('Goals could not be saved. Check your connection and try again.')}
+  finally{goalsSaving=false;render()}
+};$('person-filter').onchange=e=>{personFilter=e.target.value;render()};$('status-filter').onchange=e=>{statusFilter=e.target.value;render()};
 const fail=e=>{console.error(e?.code,e?.message);
   toast('Not saved. Check your connection and try again.')};
 const removing=new Set();
@@ -341,13 +419,12 @@ $('i-go').onclick=async()=>{if(busy||!parsed||!canWrite)return;busy=true;$('i-go
 
 /* The key is the private part of the Google web app link. It arrives after # in the shared link, which is never sent to the site that hosts this page. */
 const host=self.TEST_HOST||'https://script.google.com';
-const recall=k=>{try{return localStorage.getItem(k)||''}catch{return''}},keep=(k,v)=>{try{localStorage.setItem(k,v)}catch{}};
 let key=recall('bingos-endpoint'),secret=recall('bingos-family-key');
 const invite=new URLSearchParams(location.hash.slice(1));
 if(invite.has('k')&&invite.has('s')){
   const k=invite.get('k'),sk=invite.get('s');
   if(/^[\w-]{20,}$/.test(k)&&/^[\w-]{32,128}$/.test(sk)){
-    if(k!==key||sk!==secret)keep('bingos-cache','');
+    if(k!==key||sk!==secret){keep('bingos-cache','');keep('bingos-goals-cache','');goals={};goalStatus='pending'}
     key=k;secret=sk;keep('bingos-endpoint',key);keep('bingos-family-key',secret);
   }
   history.replaceState(null,'',location.pathname);
@@ -361,13 +438,18 @@ const store=(()=>{
     if(!o.ok)throw{code:'refused',message:o.error};if(!Array.isArray(o.list))throw{code:'refused',message:'Unexpected server response'};return o.list};
   const show=list=>{const j=JSON.stringify(list);last=j;keep('bingos-cache',j);cb?.({docs:list.map(x=>({id:x.id,data:()=>x.data})),metadata:{fromCache:false}})};
   const write=async(fn,arg)=>{writes++;epoch++;try{const l=await call(fn,arg);epoch++;show(l)}finally{writes--}};
-  const refresh=async()=>{if(writes)return;const e=epoch,seq=++refreshSeq;try{const l=await call('listShifts');if(e===epoch&&seq===refreshSeq){show(l);offline(false)}}catch(x){if(e===epoch&&seq===refreshSeq){console.error(x.message);offline(true)}}};
+  const refresh=async()=>{if(writes)return;const e=epoch,seq=++refreshSeq;try{const l=await call('listShifts');if(e===epoch&&seq===refreshSeq){show(l);offline(false);refreshGoals()}}catch(x){if(e===epoch&&seq===refreshSeq){console.error(x.message);offline(true)}}};
   const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,10);
   const doc=p=>{const id=p.split('/')[1];return{id,set:d=>write('saveShifts',[{id,data:d}]),delete:()=>write('removeShifts',[id])}};
   return{doc,collection:()=>({doc:()=>doc('shifts/'+newId()),add:d=>doc('shifts/'+newId()).set(d),
       onSnapshot:f=>{cb=f;const old=recall('bingos-cache');if(old)try{f({docs:JSON.parse(old).map(x=>({id:x.id,data:()=>x.data})),metadata:{fromCache:true}})}catch{}refresh();setInterval(()=>{if(!document.hidden)refresh()},20000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()})}}),
-    newId,saveMany:l=>write('saveShifts',l),removeMany:l=>write('removeShifts',l),test:()=>call('listShifts')}})();
-const offline=x=>{canWrite=!x&&fresh;$('connection').textContent=x?'Offline · saved copy only':'Connected to shared sheet';note(x?'Cannot reach the shared sheet. Changes are disabled until reconnected.':'');render()};
+    newId,saveMany:l=>write('saveShifts',l),removeMany:l=>write('removeShifts',l),test:()=>call('listShifts'),goals:()=>call('listGoals'),saveGoals:g=>call('saveGoals',g)}})();
+const refreshGoals=async()=>{
+  if(goalsSaving)return;const seq=++goalSeq;
+  try{const list=await store.goals();if(seq===goalSeq){syncGoals(list);render()}}
+  catch(e){if(seq===goalSeq){goalStatus=e?.code==='refused'&&/Unknown request/i.test(e?.message||'')?'missing':'offline';render()}}
+};
+const offline=x=>{canWrite=!x&&fresh;if(x&&goalStatus!=='missing'){goalSeq++;goalStatus='offline'}$('connection').textContent=x?'Offline · saved copy only':'Connected to shared sheet';note(x?'Cannot reach the shared sheet. Changes are disabled until reconnected.':'');render()};
 const connect=()=>{db=store;db.collection('shifts').onSnapshot(s=>{
   rows=s.docs.map(d=>({id:d.id,data:d.data()})).sort((a,b)=>String(b.data.date).localeCompare(String(a.data.date))||(b.data.created||0)-(a.data.created||0));
   loaded=true;if(!s.metadata.fromCache){fresh=true;canWrite=true;$('connection').textContent='Connected to shared sheet'}else $('connection').textContent='Cached copy · connecting…';render()})};
@@ -377,7 +459,7 @@ addEventListener('hashchange',()=>{if(/^#k=/.test(location.hash))location.reload
 $('f-setup').onsubmit=async e=>{e.preventDefault();const m=/^https:\/\/script\.google\.com\/macros\/s\/([\w-]{20,})\/exec\/?$/.exec($('k-link').value.trim()),say=t=>{$('k-msg').hidden=!t;$('k-msg').textContent=t},b=$('f-setup').querySelector('button');
   if(!m)return say('This link is not complete. Copy the Web app link from Google. It ends in /exec.');
   key=m[1];secret=$('k-secret').value.trim();if(!/^[\w-]{32,128}$/.test(secret))return say('Enter the family access key.');b.disabled=true;say('Connecting…');
-  try{await store.test();keep('bingos-endpoint',key);keep('bingos-family-key',secret);keep('bingos-cache','');say('');begin()}catch(x){console.error(x.message);key='';secret='';say('Could not connect. Check the deployment link, family access key and Apps Script deployment.')}
+  try{await store.test();keep('bingos-endpoint',key);keep('bingos-family-key',secret);keep('bingos-cache','');keep('bingos-goals-cache','');goals={};goalStatus='pending';say('');begin()}catch(x){console.error(x.message);key='';secret='';say('Could not connect. Check the deployment link, family access key and Apps Script deployment.')}
   b.disabled=false};
 $('h-share').onclick=async()=>{const url=location.origin+location.pathname+'#k='+encodeURIComponent(key)+'&s='+encodeURIComponent(secret);
   try{if(navigator.share&&matchMedia('(pointer:coarse)').matches)await navigator.share({title:'Bingo and swim shifts',url});else{await navigator.clipboard.writeText(url);toast('Private link copied. Send it only to the person who should have it.')}}
@@ -387,7 +469,7 @@ addEventListener('beforeinstallprompt',e=>{e.preventDefault();ask=e;$('install')
 addEventListener('appinstalled',()=>{ask=null;$('install').hidden=true;toast('Installed. Look for the bingo ball on your phone.')});
 $('install').onclick=async()=>{const a=ask;ask=null;$('install').hidden=true;await a?.prompt()};
 navigator.serviceWorker?.register('sw.js').catch(e=>console.error(e));
-$('disconnect').onclick=()=>{if(confirm('Remove the saved connection and cached shifts from this device?')){for(const k of ['bingos-endpoint','bingos-family-key','bingos-cache','shifts-key','shifts-list'])localStorage.removeItem(k);location.replace(location.pathname)}};
+$('disconnect').onclick=()=>{if(confirm('Remove the saved connection and cached shifts from this device?')){for(const k of ['bingos-endpoint','bingos-family-key','bingos-cache','bingos-goals-cache','bingos-season-default','shifts-key','shifts-list'])localStorage.removeItem(k);location.replace(location.pathname)}};
 if(key&&secret)begin();else{$('home').hidden=true;$('setup').hidden=false}
 }
 </script></body></html>
